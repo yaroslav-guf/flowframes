@@ -22,7 +22,7 @@ jobs:
       - name: Build and Repack (Official Release Logic)
         shell: pwsh
         run: |
-          $winDir = ${env:WINDIR}
+          $winDir = $env:WINDIR
           $solutionRoot = (Resolve-Path "CodeLegacy").Path
           $solutionPath = Join-Path $solutionRoot "Flowframes.sln"
           $ilRepackPath = (Get-ChildItem -Path (Join-Path $solutionRoot "packages") -Recurse -Filter "ILRepack.exe" | Select-Object -First 1).FullName
@@ -49,8 +49,9 @@ jobs:
               $mainAssembly = Join-Path $targetDir "Flowframes.exe"
               $outputAssembly = Join-Path $packedDir "$assemblyName.exe"
               $targetType = if ($assemblyName -like "*Cmd") { "exe" } else { "winexe" }
+              $targetPlatform = "v4,$winDir\Microsoft.NET\Framework64\v4.0.30319"
 
-              & $ilRepackPath /out:$outputAssembly /target:$targetType /targetplatform:v4,"$winDir\Microsoft.NET\Framework64\v4.0.30319" /union /wildcards "$mainAssembly" "$targetDir\*.dll"
+              & $ilRepackPath "/out:$outputAssembly" "/target:$targetType" "/targetplatform:$targetPlatform" /union /wildcards "$mainAssembly" "$targetDir\*.dll"
               if ($LASTEXITCODE -ne 0) { throw "ILRepack failed for $config" }
 
               Get-ChildItem $targetDir -Filter "*.xdll" | Rename-Item -NewName { $_.Name -replace '\.xdll$', '.dll' }
