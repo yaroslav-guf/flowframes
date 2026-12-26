@@ -1,0 +1,69 @@
+name: Build Flowframes 1.42.0
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ main ]
+
+jobs:
+  build:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup MSBuild
+        uses: microsoft/setup-msbuild@v2
+
+      - name: Restore NuGet packages
+        run: nuget restore CodeLegacy/Flowframes.sln
+
+      - name: Build and Repack (Official Release Logic)
+        shell: pwsh
+        run: |
+          $winDir = ${env:WINDIR}
+          $solutionRoot = (Resolve-Path "CodeLegacy").Path
+          $solutionPath = Join-Path $solutionRoot "Flowframes.sln"
+          $ilRepackPath = (Get-ChildItem -Path (Join-Path $solutionRoot "packages") -Recurse -Filter "ILRepack.exe" | Select-Object -First 1).FullName
+          $outputDir = Join-Path $solutionRoot "bin"
+          $packedDir = Join-Path $outputDir "packed"
+
+          New-Item -ItemType Directory -Force -Path $packedDir | Out-Null
+
+          $configurations = @("Release", "ConsoleRelease")
+          $assemblyNames = @("Flowframes", "FlowframesCmd")
+          $buildDirs = @("RelGui", "RelCmd")
+
+          for ($i = 0; $i -lt 2; $i++) {
+              $config = $configurations[$i]
+              $assemblyName = $assemblyNames[$i]
+              $buildDir = $buildDirs[$i]
+
+              msbuild $solutionPath /p:Configuration=$config /p:Platform="x64" /m
+              if ($LASTEXITCODE -ne 0) { throw "Build failed for $config" }
+
+              $targetDir = Join-Path $outputDir $buildDir
+              Get-ChildItem $targetDir -Filter "*Native*.dll" | Rename-Item -NewName { $_.Name -replace '\.dll$', '.xdll' }
+
+              $mainAssembly = Join-Path $targetDir "Flowframes.exe"
+              $outputAssembly = Join-Path $packedDir "$assemblyName.exe"
+              $targetType = if ($assemblyName -like "*Cmd") { "exe" } else { "winexe" }
+
+              & $ilRepackPath /out:$outputAssembly /target:$targetType /targetplatform:v4,"$winDir\Microsoft.NET\Framework64\v4.0.30319" /union /wildcards "$mainAssembly" "$targetDir\*.dll"
+              if ($LASTEXITCODE -ne 0) { throw "ILRepack failed for $config" }
+
+              Get-ChildItem $targetDir -Filter "*.xdll" | Rename-Item -NewName { $_.Name -replace '\.xdll$', '.dll' }
+          }
+
+          Get-ChildItem $packedDir -Exclude "*.exe" | Remove-Item -Force
+          Get-ChildItem (Join-Path $outputDir $buildDirs[0]) -Filter "*Native*.dll" | Copy-Item -Destination $packedDir
+
+          New-Item -ItemType Directory -Force -Path (Join-Path $packedDir "FlowframesData\pkgs") | Out-Null
+          Copy-Item -Path "./Pkgs/*" -Destination (Join-Path $packedDir "FlowframesData\pkgs") -Recurse -Force
+
+      - name: Upload built artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Flowframes-1.42.0
+          path: CodeLegacy/bin/packed/
